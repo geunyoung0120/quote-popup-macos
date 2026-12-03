@@ -35,18 +35,6 @@ func pickQuote(_ quotes: [Quote], stateFile: String) -> Quote? {
     return quotes[i]
 }
 
-func positiveNumber(_ value: String, maximum: Double) -> Double? {
-    guard let number = Double(value), number.isFinite, number > 0, number <= maximum else { return nil }
-    return number
-}
-
-if CommandLine.arguments.dropFirst().first == "--validate-settings" {
-    let values = Array(CommandLine.arguments.dropFirst(2))
-    exit(values.count == 2
-         && positiveNumber(values[0], maximum: 1440) != nil
-         && positiveNumber(values[1], maximum: 3600) != nil ? 0 : 1)
-}
-
 // MARK: - 터미널 명령
 
 enum QuoteCommandError: LocalizedError {
@@ -117,13 +105,71 @@ if arguments.first == "--quotes", arguments.count >= 3 {
     }
 }
 
+// MARK: - 팝업 시간 설정
+
+struct PopupTiming: Codable {
+    let interval: Double
+    let duration: Double
+
+    static func parse(_ interval: String, _ duration: String) -> PopupTiming? {
+        guard let minutes = Double(interval), let seconds = Double(duration) else { return nil }
+        let timing = PopupTiming(interval: minutes, duration: seconds)
+        return timing.isValid ? timing : nil
+    }
+
+    var isValid: Bool {
+        interval.isFinite && interval > 0 && interval <= 1440
+            && duration.isFinite && duration > 0 && duration <= 3600
+    }
+
+    static func file(in directory: String) -> URL {
+        URL(fileURLWithPath: directory).appendingPathComponent("timing.json")
+    }
+
+    static func read(in directory: String) -> PopupTiming? {
+        guard let data = try? Data(contentsOf: file(in: directory)),
+              let timing = try? JSONDecoder().decode(PopupTiming.self, from: data),
+              timing.isValid else { return nil }
+        return timing
+    }
+
+    var description: String { "화면 사용 시간 \(interval)분마다 \(duration)초 동안 표시" }
+}
+
+if arguments.first == "--validate-settings" {
+    exit(arguments.count == 3 && PopupTiming.parse(arguments[1], arguments[2]) != nil ? 0 : 1)
+}
+
+if arguments.first == "--timing", arguments.count >= 4 {
+    let directory = arguments[1]
+    let operation = arguments[2]
+    if operation == "show", arguments.count == 5,
+       let fallback = PopupTiming.parse(arguments[3], arguments[4]) {
+        print((PopupTiming.read(in: directory) ?? fallback).description)
+        exit(0)
+    }
+    if operation == "set", arguments.count == 5,
+       let timing = PopupTiming.parse(arguments[3], arguments[4]) {
+        do {
+            try JSONEncoder().encode(timing).write(to: PopupTiming.file(in: directory), options: .atomic)
+            print(timing.description)
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("설정을 저장하지 못했습니다: \(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+    FileHandle.standardError.write(Data("간격은 0 초과 1440 이하(분), 표시 시간은 0 초과 3600 이하(초)로 입력하세요.\n".utf8))
+    exit(2)
+}
+
 // MARK: - 상주 모드 (launchd 가 실행): 화면이 켜져 있던 시간만 세어서 주기마다 명언 띄우기
 // 사용법: QuotePopup --daemon <폴더> <간격(분)> <표시 시간(초)>
 if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
     let a = CommandLine.arguments
     let home = a.count > 2 ? a[2] : (a[0] as NSString).deletingLastPathComponent
-    let intervalSec = (a.count > 3 ? positiveNumber(a[3], maximum: 1440) ?? 40 : 40) * 60
-    let show = a.count > 4 ? a[4] : "7"
+    let fallback = PopupTiming.parse(a.count > 3 ? a[3] : "40", a.count > 4 ? a[4] : "7")
+        ?? PopupTiming(interval: 40, duration: 7)
     let exe = Bundle.main.executablePath ?? a[0]
     let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
     func log(_ m: String) { print("[\(stamp.string(from: Date()))] \(m)"); fflush(stdout) }
@@ -141,7 +187,7 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
     var onTime: Double = 0          // 화면이 켜져 있던 누적 시간(초)
     var lastTick = ProcessInfo.processInfo.systemUptime
     var popup: Process?
-    log("시작: 화면 켜진 시간 기준 \(Int(intervalSec / 60))분마다, \(show)초 표시")
+    log("시작: \((PopupTiming.read(in: home) ?? fallback).description)")
 
     let timer = Timer(timeInterval: 1, repeats: true) { _ in
         let now = ProcessInfo.processInfo.systemUptime
@@ -150,12 +196,13 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
         guard screenActive() else { return }
         if popup?.isRunning == true { return }    // 떠 있는 동안은 세지 않음
         onTime += dt
-        if onTime >= intervalSec {
+        let timing = PopupTiming.read(in: home) ?? fallback
+        if onTime >= timing.interval * 60 {
             onTime = 0
             let p = Process()
             p.executableURL = URL(fileURLWithPath: exe)
-            p.arguments = [home, show]
-            do { try p.run(); popup = p; log("명언 표시") } catch { log("표시 실패: \(error)") }
+            p.arguments = [home, String(timing.duration)]
+            do { try p.run(); popup = p; log("명언 표시 (\(timing.duration)초)") } catch { log("표시 실패: \(error)") }
         }
     }
     RunLoop.main.add(timer, forMode: .common)
@@ -166,7 +213,7 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
 // MARK: - 설정
 let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1]
         : (CommandLine.arguments[0] as NSString).deletingLastPathComponent
-let showSeconds: Double = CommandLine.arguments.count > 2 ? positiveNumber(CommandLine.arguments[2], maximum: 3600) ?? 7 : 7
+let showSeconds: Double = CommandLine.arguments.count > 2 ? PopupTiming.parse("40", CommandLine.arguments[2])?.duration ?? 7 : 7
 
 // 세 번째 인자로 번호(0부터)를 주면 그 명언을 띄움 (demo.sh 용). 없으면 무작위
 let allQuotes = loadQuotes(dir + "/quotes.md")

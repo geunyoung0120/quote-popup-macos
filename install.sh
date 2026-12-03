@@ -8,6 +8,10 @@ if (( $# > 2 )); then
 fi
 interval="${1:-40}"
 duration="${2:-7}"
+if (( $# == 0 )) && [[ -f "$PLIST" ]]; then
+    interval="$(plutil -extract ProgramArguments.3 raw "$PLIST" 2>/dev/null)" || interval=40
+    duration="$(plutil -extract ProgramArguments.4 raw "$PLIST" 2>/dev/null)" || duration=7
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 prepare_binary "$tmp/QuotePopup"
@@ -38,6 +42,10 @@ if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
     launchctl bootout "$DOMAIN/$LABEL"
 fi
 mv -f "$DEST/QuotePopup.new" "$DEST/QuotePopup"
+if (( $# > 0 )); then
+    "$DEST/QuotePopup" --timing "$DEST" set "$interval" "$duration" >/dev/null
+fi
 install -m 644 "$plist" "$PLIST"
 launchctl bootstrap "$DOMAIN" "$PLIST"
-print "설치 완료. 화면 사용 시간 기준 ${interval}분마다 ${duration}초 동안 표시합니다."
+print '설치 완료.'
+"$DEST/QuotePopup" --timing "$DEST" show "$interval" "$duration"

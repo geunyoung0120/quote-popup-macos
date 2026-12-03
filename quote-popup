@@ -3,16 +3,29 @@ set -eu
 SRC="$(cd "$(dirname "$0")" && pwd)"
 source "$SRC/common.sh"
 case "${1:-help}" in
-    list|add)
+    list|add|timing)
         if [[ ! -x "$DEST/QuotePopup" ]]; then
             print -u2 '먼저 ./install.sh를 실행해 명언알림을 설치하세요.'
             exit 1
         fi
+        if [[ "$1" == timing ]]; then
+            if (( $# == 1 )); then
+                interval="$(plutil -extract ProgramArguments.3 raw "$PLIST" 2>/dev/null)" || interval=40
+                duration="$(plutil -extract ProgramArguments.4 raw "$PLIST" 2>/dev/null)" || duration=7
+                exec "$DEST/QuotePopup" --timing "$DEST" show "$interval" "$duration"
+            fi
+            if (( $# == 3 )); then
+                exec "$DEST/QuotePopup" --timing "$DEST" set "$2" "$3"
+            fi
+            print -u2 "사용법: ./quote-popup timing [간격(분) 표시 시간(초)]"
+            exit 2
+        fi
         exec "$DEST/QuotePopup" --quotes "$DEST" "$@"
         ;;
     help|--help|-h)
-        print "quote-popup list"
-        print "quote-popup add '문구' ['출처']"
+        print "./quote-popup timing [간격(분) 표시 시간(초)]"
+        print "./quote-popup list"
+        print "./quote-popup add '문구' ['출처']"
         ;;
     *)
         print -u2 "사용법: quote-popup list | quote-popup add '문구' ['출처']"
