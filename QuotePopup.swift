@@ -47,6 +47,76 @@ if CommandLine.arguments.dropFirst().first == "--validate-settings" {
          && positiveNumber(values[1], maximum: 3600) != nil ? 0 : 1)
 }
 
+// MARK: - 터미널 명령
+
+enum QuoteCommandError: LocalizedError {
+    case invalidEntry, missingSection, lockFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidEntry: return "명언과 출처는 비어 있지 않은 한 줄로 입력하세요. 문구 안에 ‘ — ’는 사용할 수 없습니다."
+        case .missingSection: return "명언 목록 제목을 찾지 못했습니다."
+        case .lockFailed: return "명언 목록을 잠그지 못했습니다."
+        }
+    }
+}
+
+func addQuote(_ text: String, author: String?, to path: String) throws {
+    let fields = [text, author].compactMap { $0 }
+    guard fields.allSatisfy({ !$0.isEmpty && $0.rangeOfCharacter(from: .newlines) == nil && !$0.contains(" — ") }) else {
+        throw QuoteCommandError.invalidEntry
+    }
+
+    let fd = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+    guard fd >= 0 else { throw QuoteCommandError.lockFailed }
+    defer { close(fd) }
+    guard flock(fd, LOCK_EX) == 0 else { throw QuoteCommandError.lockFailed }
+
+    let file = URL(fileURLWithPath: path)
+    let contents = try String(contentsOf: file, encoding: .utf8)
+    var lines = contents.components(separatedBy: "\n")
+    func heading(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard let section = lines.lastIndex(where: { heading($0).hasPrefix("## ") && heading($0).contains("명언 목록") }) else {
+        throw QuoteCommandError.missingSection
+    }
+    let nextSection = lines.indices.dropFirst(section + 1).first { heading(lines[$0]).hasPrefix("## ") }
+    var insertion = nextSection ?? lines.endIndex
+    while insertion > section + 1 && heading(lines[insertion - 1]).isEmpty { insertion -= 1 }
+    let entry = "- " + fields.joined(separator: " — ")
+    if lines.last?.isEmpty != true { lines.append("") }
+    lines.insert(entry, at: insertion)
+    try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "--quotes", arguments.count >= 3 {
+    let path = arguments[1] + "/quotes.md"
+    do {
+        switch arguments[2] {
+        case "list" where arguments.count == 3:
+            _ = try String(contentsOfFile: path, encoding: .utf8)
+            let quotes = loadQuotes(path)
+            if quotes.isEmpty { print("등록된 명언이 없습니다.") }
+            for (offset, quote) in quotes.enumerated() {
+                let credit = quote.author.isEmpty ? "" : " — " + quote.author
+                print("\(offset + 1). \(quote.text)\(credit)")
+            }
+        case "add" where (4...5).contains(arguments.count):
+            let text = arguments[3].trimmingCharacters(in: .whitespaces)
+            let author = arguments.count == 5 ? arguments[4].trimmingCharacters(in: .whitespaces) : nil
+            try addQuote(text, author: author, to: path)
+            print("명언을 추가했습니다.")
+        default:
+            print("사용법: quote-popup list | quote-popup add '문구' ['출처']")
+            exit(2)
+        }
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data(("명언 목록 오류: \(error.localizedDescription)\n").utf8))
+        exit(1)
+    }
+}
+
 // MARK: - 상주 모드 (launchd 가 실행): 화면이 켜져 있던 시간만 세어서 주기마다 명언 띄우기
 // 사용법: QuotePopup --daemon <폴더> <간격(분)> <표시 시간(초)>
 if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {

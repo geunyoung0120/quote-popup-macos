@@ -1,0 +1,21 @@
+#!/bin/zsh
+set -eu
+SRC="$(cd "$(dirname "$0")" && pwd)"
+source "$SRC/common.sh"
+case "${1:-help}" in
+    list|add)
+        if [[ ! -x "$DEST/QuotePopup" ]]; then
+            print -u2 '먼저 ./install.sh를 실행해 명언알림을 설치하세요.'
+            exit 1
+        fi
+        exec "$DEST/QuotePopup" --quotes "$DEST" "$@"
+        ;;
+    help|--help|-h)
+        print "quote-popup list"
+        print "quote-popup add '문구' ['출처']"
+        ;;
+    *)
+        print -u2 "사용법: quote-popup list | quote-popup add '문구' ['출처']"
+        exit 2
+        ;;
+esac
