@@ -1,0 +1,236 @@
+// 명언알림 — 화면 중앙에 명언 하나를 잠깐 띄웠다가 사라지는 프로그램
+// 한 번 실행 = 한 번 표시. 주기적 실행은 launchd(LaunchAgent)가 맡는다.
+import AppKit
+
+// MARK: - 명언 읽기 (quotes.md 의 "- 문구 — 출처" 줄)
+struct Quote { let text: String; let author: String }
+
+func loadQuotes(_ path: String) -> [Quote] {
+    guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+    var quotes: [Quote] = []
+    var inList = false
+    for line in raw.components(separatedBy: .newlines) {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("## ") { inList = t.contains("명언 목록"); continue }
+        guard inList, t.hasPrefix("- ") else { continue }
+        let body = String(t.dropFirst(2))
+        if let r = body.range(of: " — ", options: .backwards) {
+            quotes.append(Quote(text: String(body[..<r.lowerBound]).trimmingCharacters(in: .whitespaces),
+                                author: String(body[r.upperBound...]).trimmingCharacters(in: .whitespaces)))
+        } else {
+            quotes.append(Quote(text: body, author: ""))
+        }
+    }
+    return quotes
+}
+
+// 직전에 띄운 명언은 (2개 이상이면) 연속으로 나오지 않게
+func pickQuote(_ quotes: [Quote], stateFile: String) -> Quote? {
+    guard !quotes.isEmpty else { return nil }
+    let last = (try? String(contentsOfFile: stateFile, encoding: .utf8)).flatMap { Int($0) } ?? -1
+    let avoidLast = quotes.count > 1 && quotes.indices.contains(last)
+    let draw = Int.random(in: 0..<(quotes.count - (avoidLast ? 1 : 0)))
+    let i = avoidLast && draw >= last ? draw + 1 : draw
+    try? String(i).write(toFile: stateFile, atomically: true, encoding: .utf8)
+    return quotes[i]
+}
+
+func positiveNumber(_ value: String, maximum: Double) -> Double? {
+    guard let number = Double(value), number.isFinite, number > 0, number <= maximum else { return nil }
+    return number
+}
+
+if CommandLine.arguments.dropFirst().first == "--validate-settings" {
+    let values = Array(CommandLine.arguments.dropFirst(2))
+    exit(values.count == 2
+         && positiveNumber(values[0], maximum: 1440) != nil
+         && positiveNumber(values[1], maximum: 3600) != nil ? 0 : 1)
+}
+
+// MARK: - 상주 모드 (launchd 가 실행): 화면이 켜져 있던 시간만 세어서 주기마다 명언 띄우기
+// 사용법: QuotePopup --daemon <폴더> <간격(분)> <표시 시간(초)>
+if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
+    let a = CommandLine.arguments
+    let home = a.count > 2 ? a[2] : (a[0] as NSString).deletingLastPathComponent
+    let intervalSec = (a.count > 3 ? positiveNumber(a[3], maximum: 1440) ?? 40 : 40) * 60
+    let show = a.count > 4 ? a[4] : "7"
+    let exe = Bundle.main.executablePath ?? a[0]
+    let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    func log(_ m: String) { print("[\(stamp.string(from: Date()))] \(m)"); fflush(stdout) }
+
+    // 화면이 켜져 있고, 잠금 화면이 아니고, 이 사용자가 지금 쓰고 있는 세션일 때만 true
+    func screenActive() -> Bool {
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return false }
+        if let d = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            if (d["CGSSessionScreenIsLocked"] as? Bool) == true { return false }
+            if (d["kCGSSessionOnConsoleKey"] as? Bool) == false { return false }
+        }
+        return true
+    }
+
+    var onTime: Double = 0          // 화면이 켜져 있던 누적 시간(초)
+    var lastTick = ProcessInfo.processInfo.systemUptime
+    var popup: Process?
+    log("시작: 화면 켜진 시간 기준 \(Int(intervalSec / 60))분마다, \(show)초 표시")
+
+    let timer = Timer(timeInterval: 1, repeats: true) { _ in
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = min(max(now - lastTick, 0), 2)   // 잠자기에서 깨어난 직후의 큰 간격은 세지 않음
+        lastTick = now
+        guard screenActive() else { return }
+        if popup?.isRunning == true { return }    // 떠 있는 동안은 세지 않음
+        onTime += dt
+        if onTime >= intervalSec {
+            onTime = 0
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: exe)
+            p.arguments = [home, show]
+            do { try p.run(); popup = p; log("명언 표시") } catch { log("표시 실패: \(error)") }
+        }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    RunLoop.main.run()
+    exit(0)
+}
+
+// MARK: - 설정
+let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1]
+        : (CommandLine.arguments[0] as NSString).deletingLastPathComponent
+let showSeconds: Double = CommandLine.arguments.count > 2 ? positiveNumber(CommandLine.arguments[2], maximum: 3600) ?? 7 : 7
+
+// 세 번째 인자로 번호(0부터)를 주면 그 명언을 띄움 (demo.sh 용). 없으면 무작위
+let allQuotes = loadQuotes(dir + "/quotes.md")
+let fixedIndex = CommandLine.arguments.count > 3 ? Int(CommandLine.arguments[3]) : nil
+let chosen = fixedIndex.flatMap { allQuotes.indices.contains($0) ? allQuotes[$0] : nil }
+guard let quote = chosen ?? pickQuote(allQuotes, stateFile: dir + "/.last") else {
+    FileHandle.standardError.write("quotes.md 에서 명언을 찾지 못했습니다: \(dir)/quotes.md\n".data(using: .utf8)!)
+    exit(1)
+}
+
+// MARK: - 창
+final class ClickableWindow: NSWindow {
+    var onClick: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)   // Dock 아이콘 없음
+
+guard let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main else {
+    exit(1)
+}
+let width = min(760, screen.visibleFrame.width - 80)
+
+// 본문
+let textLabel = NSTextField(wrappingLabelWithString: "“\(quote.text)”")
+textLabel.font = NSFont(name: "NanumPen", size: 52) ?? .systemFont(ofSize: 28, weight: .medium)   // 나눔손글씨 펜
+textLabel.textColor = .white
+textLabel.alignment = .center
+textLabel.preferredMaxLayoutWidth = width - 120
+
+let authorLabel = NSTextField(labelWithString: quote.author.isEmpty ? "" : "— \(quote.author)")
+authorLabel.font = NSFont(name: "NanumBrush", size: 34) ?? .systemFont(ofSize: 18)   // 나눔손글씨 붓
+authorLabel.textColor = NSColor.white.withAlphaComponent(0.8)
+
+// 배경이 더 투명해져도 글씨가 읽히도록 은은한 그림자
+let textShadow = NSShadow()
+textShadow.shadowColor = NSColor.black.withAlphaComponent(0.6); textShadow.shadowBlurRadius = 6
+textShadow.shadowOffset = NSSize(width: 0, height: -1)
+
+// 글자를 세로로 길쭉하게: expansion 이 음수면 가로 폭이 좁아짐 (-0.25 ≈ 78%)
+let condense: CGFloat = -0.25
+for label in [textLabel, authorLabel] {
+    let para = NSMutableParagraphStyle(); para.alignment = .center
+    label.attributedStringValue = NSAttributedString(string: label.stringValue, attributes: [
+        .font: label.font!, .foregroundColor: label.textColor!, .shadow: textShadow,
+        .expansion: condense, .paragraphStyle: para,
+    ])
+}
+authorLabel.alignment = .center
+
+// 현재 시각 (24시간제 HH:mm:ss). 매초 '정각'에 맞춰 갱신
+let clockLabel = NSTextField(labelWithString: "")
+clockLabel.alignment = .center
+let clockFormatter = DateFormatter()
+clockFormatter.locale = Locale(identifier: "en_US_POSIX")
+clockFormatter.dateFormat = "HH:mm:ss"
+let clockFont = NSFont(name: "NanumPen", size: 36) ?? .monospacedDigitSystemFont(ofSize: 24, weight: .light)   // 본문과 같은 손글씨
+func updateClock() {
+    let para = NSMutableParagraphStyle(); para.alignment = .center
+    clockLabel.attributedStringValue = NSAttributedString(string: clockFormatter.string(from: Date()), attributes: [
+        .font: clockFont, .foregroundColor: NSColor.white.withAlphaComponent(0.75),
+        .shadow: textShadow, .kern: 1.0, .expansion: condense, .paragraphStyle: para,
+    ])
+}
+updateClock()
+// 다음 초 경계까지 기다렸다가 갱신 → 매번 경계를 다시 계산해서 오차가 쌓이지 않음
+func scheduleNextTick() {
+    let now = Date().timeIntervalSince1970
+    let delay = (floor(now) + 1) - now + 0.002
+    let t = Timer(timeInterval: delay, repeats: false) { _ in updateClock(); scheduleNextTick() }
+    t.tolerance = 0
+    RunLoop.main.add(t, forMode: .common)
+}
+scheduleNextTick()
+
+let stack = NSStackView(views: [textLabel, authorLabel, clockLabel])
+stack.orientation = .vertical
+stack.spacing = 18
+stack.setCustomSpacing(22, after: authorLabel)
+stack.edgeInsets = NSEdgeInsets(top: 52, left: 60, bottom: 36, right: 60)
+stack.translatesAutoresizingMaskIntoConstraints = false
+
+let bg = NSVisualEffectView()
+bg.material = .hudWindow
+bg.appearance = NSAppearance(named: .vibrantDark)
+bg.blendingMode = .behindWindow
+bg.state = .active
+bg.wantsLayer = true
+bg.layer?.cornerRadius = 28
+bg.layer?.masksToBounds = true
+bg.alphaValue = 0.9          // 배경 투명도 (1 = 불투명, 0 = 완전 투명). 글씨에는 영향 없음
+bg.translatesAutoresizingMaskIntoConstraints = false
+
+let container = NSView()
+container.addSubview(bg)
+container.addSubview(stack)
+NSLayoutConstraint.activate([
+    stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+    stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+    stack.topAnchor.constraint(equalTo: container.topAnchor),
+    stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    stack.widthAnchor.constraint(equalToConstant: width),
+    bg.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+    bg.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+    bg.topAnchor.constraint(equalTo: container.topAnchor),
+    bg.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+])
+container.layoutSubtreeIfNeeded()
+let size = stack.fittingSize
+
+let frame = NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2,
+                   width: size.width, height: size.height)
+let window = ClickableWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+window.isOpaque = false
+window.backgroundColor = .clear
+window.hasShadow = false   // 반투명 카드에 창 그림자가 생기면 테두리가 탁해 보임
+window.level = .floating
+window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+window.contentView = container
+window.alphaValue = 0
+
+var closing = false
+func dismiss() {
+    if closing { return }
+    closing = true
+    NSAnimationContext.runAnimationGroup({ $0.duration = 0.6; window.animator().alphaValue = 0 },
+                                         completionHandler: { app.terminate(nil) })
+}
+window.onClick = dismiss   // 클릭하면 바로 닫힘
+
+window.orderFrontRegardless()
+NSAnimationContext.runAnimationGroup { $0.duration = 0.6; window.animator().alphaValue = 1 }
+DispatchQueue.main.asyncAfter(deadline: .now() + showSeconds) { dismiss() }
+
+app.run()
