@@ -3,6 +3,10 @@ DEST="$HOME/Library/Application Support/Quote Popup"
 LABEL="io.github.geunyoung0120.quote-popup-macos"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
+CLI_DIR="$HOME/.local/bin"
+CLI_LINK="$CLI_DIR/qp"
+CLI_TARGET="$DEST/quote-popup"
+ZSH_RC="${ZDOTDIR:-$HOME}/.zshrc"
 
 prepare_binary() {
     if [[ -x "$SRC/QuotePopup" ]]; then

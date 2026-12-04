@@ -95,7 +95,7 @@ if arguments.first == "--quotes", arguments.count >= 3 {
             try addQuote(text, author: author, to: path)
             print("명언을 추가했습니다.")
         default:
-            print("사용법: quote-popup list | quote-popup add '문구' ['출처']")
+            print("사용법: qp list | qp add '문구' ['출처']")
             exit(2)
         }
         exit(0)

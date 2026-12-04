@@ -6,6 +6,12 @@ if (( $# > 2 )); then
     print -u2 '사용법: ./install.sh [간격(분)] [표시 시간(초)]'
     exit 2
 fi
+if [[ -e "$CLI_LINK" || -L "$CLI_LINK" ]]; then
+    if [[ ! -L "$CLI_LINK" || "$(readlink "$CLI_LINK")" != "$CLI_TARGET" ]]; then
+        print -u2 "기존 qp 명령을 보호하기 위해 설치를 중단했습니다: $CLI_LINK"
+        exit 1
+    fi
+fi
 interval="${1:-40}"
 duration="${2:-7}"
 if (( $# == 0 )) && [[ -f "$PLIST" ]]; then
@@ -47,5 +53,19 @@ if (( $# > 0 )); then
 fi
 install -m 644 "$plist" "$PLIST"
 launchctl bootstrap "$DOMAIN" "$PLIST"
+
+install -m 755 "$SRC/quote-popup" "$CLI_TARGET"
+install -m 644 "$SRC/common.sh" "$DEST/common.sh"
+mkdir -p "$CLI_DIR"
+if [[ ! -L "$CLI_LINK" ]]; then
+    ln -s "$CLI_TARGET" "$CLI_LINK"
+fi
+if [[ ":$PATH:" != *":$CLI_DIR:"* ]]; then
+    path_line='export PATH="$HOME/.local/bin:$PATH"'
+    if ! /usr/bin/grep -Fxq "$path_line" "$ZSH_RC" 2>/dev/null; then
+        printf '\n%s\n' "$path_line" >> "$ZSH_RC"
+    fi
+    print '새 터미널을 열면 qp 명령을 사용할 수 있습니다.'
+fi
 print '설치 완료.'
 "$DEST/QuotePopup" --timing "$DEST" show "$interval" "$duration"

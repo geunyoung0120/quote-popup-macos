@@ -1,6 +1,6 @@
 #!/bin/zsh
 set -eu
-SRC="$(cd "$(dirname "$0")" && pwd)"
+SRC="${0:A:h}"
 source "$SRC/common.sh"
 case "${1:-help}" in
     list|add|timing)
@@ -17,18 +17,18 @@ case "${1:-help}" in
             if (( $# == 3 )); then
                 exec "$DEST/QuotePopup" --timing "$DEST" set "$2" "$3"
             fi
-            print -u2 "사용법: ./quote-popup timing [간격(분) 표시 시간(초)]"
+            print -u2 "사용법: qp timing [간격(분) 표시 시간(초)]"
             exit 2
         fi
         exec "$DEST/QuotePopup" --quotes "$DEST" "$@"
         ;;
     help|--help|-h)
-        print "./quote-popup timing [간격(분) 표시 시간(초)]"
-        print "./quote-popup list"
-        print "./quote-popup add '문구' ['출처']"
+        print "qp timing [간격(분) 표시 시간(초)]"
+        print "qp list"
+        print "qp add '문구' ['출처']"
         ;;
     *)
-        print -u2 "사용법: quote-popup list | quote-popup add '문구' ['출처']"
+        print -u2 "사용법: qp list | qp add '문구' ['출처']"
         exit 2
         ;;
 esac
