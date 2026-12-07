@@ -67,7 +67,7 @@ class PickTests(unittest.TestCase):
             for _ in range(200):
                 chosen = qp.pick_quote(quotes, state)
                 self.assertNotEqual(chosen, previous)
-                self.assertEqual(state.read_text(), chosen.text)
+                self.assertEqual(state.read_text(encoding="utf-8"), chosen.text)
                 previous = chosen
 
     def test_single_and_empty(self):
@@ -128,7 +128,7 @@ class TimingTests(unittest.TestCase):
             self.assertIsNone(qp.Timing.read(home))
             qp.Timing(10, 3).write(home)
             self.assertEqual(qp.Timing.read(home), qp.Timing(10.0, 3.0))
-            (home / "timing.json").write_text('{"interval": 0, "duration": 3}')
+            (home / "timing.json").write_text('{"interval": 0, "duration": 3}', encoding="utf-8")
             self.assertIsNone(qp.Timing.read(home))
 
 
@@ -168,7 +168,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.qp("timing").stdout.decode("utf-8").strip(), "화면 사용 시간 10.0분마다 3.0초 동안 표시")
         self.assertEqual(self.qp("timing", "0", "3").returncode, 2)
         self.assertEqual(self.qp("timing", "1").returncode, 2)
-        (self.home / "quotes.md").write_text("## 명언 목록\n")
+        (self.home / "quotes.md").write_text("## 명언 목록\n", encoding="utf-8")
         self.assertEqual(self.qp("list").stdout.decode("utf-8").strip(), "등록된 명언이 없습니다.")
 
     def test_now_without_daemon(self):
@@ -263,7 +263,7 @@ class PosixInstallTests(unittest.TestCase):
         self.assertTrue(self.link.is_symlink())
         autostart = self.root / ".config" / "autostart" / (qp.APP_ID + ".desktop")
         self.assertIn(" daemon ", autostart.read_text(encoding="utf-8"))
-        self.assertEqual((self.root / ".bashrc").read_text().count('export PATH="$HOME/.local/bin:$PATH"'), 1)
+        self.assertEqual((self.root / ".bashrc").read_text(encoding="utf-8").count('export PATH="$HOME/.local/bin:$PATH"'), 1)
 
         self.assertEqual(self.installed_qp("add", "설치 후 추가").returncode, 0)
         self.assertIn("4. 설치 후 추가", self.installed_qp("list").stdout.decode("utf-8"))
@@ -273,7 +273,7 @@ class PosixInstallTests(unittest.TestCase):
         self.assertEqual(run(["install"], self.env).returncode, 0)
         self.assertIn("30.0분마다 5.0초", self.installed_qp("timing").stdout.decode("utf-8"))
         self.assertIn("설치 후 추가", (self.home / "quotes.md").read_text(encoding="utf-8"))
-        self.assertEqual((self.root / ".bashrc").read_text().count(".local/bin"), 1)
+        self.assertEqual((self.root / ".bashrc").read_text(encoding="utf-8").count(".local/bin"), 1)
 
         result = run(["uninstall"], self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -285,11 +285,11 @@ class PosixInstallTests(unittest.TestCase):
 
     def test_existing_qp_is_protected(self):
         self.link.parent.mkdir(parents=True)
-        self.link.write_text("#!/bin/sh\necho other\n")
+        self.link.write_text("#!/bin/sh\necho other\n", encoding="utf-8")
         result = run(["install"], self.env)
         self.assertEqual(result.returncode, 1)
         self.assertIn("기존 qp", result.stderr.decode("utf-8"))
-        self.assertEqual(self.link.read_text(), "#!/bin/sh\necho other\n")
+        self.assertEqual(self.link.read_text(encoding="utf-8"), "#!/bin/sh\necho other\n")
         self.assertFalse((self.home / "quote_popup.py").exists())
 
     def test_invalid_install_arguments(self):

@@ -829,12 +829,13 @@ def windows_install(home: Path) -> bool:
     qp_cmd.write_bytes(script.encode(windows_oem_encoding(), "replace"))
 
     run_value = '"{}" "{}" daemon "{}"'.format(gui_python(), home / SCRIPT.name, home)
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
-                        winreg.KEY_SET_VALUE) as key:
+    # 새로 만든 사용자 프로필(예: CI 러너)에는 Run 키가 아직 없을 수 있으므로 없으면 만든다.
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
+                            winreg.KEY_SET_VALUE) as key:
         winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, run_value)
 
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
-                        winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                            winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
         try:
             current, kind = winreg.QueryValueEx(key, "Path")
         except FileNotFoundError:
