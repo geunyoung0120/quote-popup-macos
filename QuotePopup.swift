@@ -168,8 +168,8 @@ if arguments.first == "--timing", arguments.count >= 4 {
 if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
     let a = CommandLine.arguments
     let home = a.count > 2 ? a[2] : (a[0] as NSString).deletingLastPathComponent
-    let fallback = PopupTiming.parse(a.count > 3 ? a[3] : "40", a.count > 4 ? a[4] : "7")
-        ?? PopupTiming(interval: 40, duration: 7)
+    let fallback = PopupTiming.parse(a.count > 3 ? a[3] : "25", a.count > 4 ? a[4] : "7")
+        ?? PopupTiming(interval: 25, duration: 7)
     let exe = Bundle.main.executablePath ?? a[0]
     let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
     func log(_ m: String) { print("[\(stamp.string(from: Date()))] \(m)"); fflush(stdout) }
@@ -244,7 +244,7 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
 // MARK: - 설정
 let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1]
         : (CommandLine.arguments[0] as NSString).deletingLastPathComponent
-let showSeconds: Double = CommandLine.arguments.count > 2 ? PopupTiming.parse("40", CommandLine.arguments[2])?.duration ?? 7 : 7
+let showSeconds: Double = CommandLine.arguments.count > 2 ? PopupTiming.parse("25", CommandLine.arguments[2])?.duration ?? 7 : 7
 
 // 세 번째 인자로 번호(0부터)를 주면 그 명언을 띄움 (demo.sh 용). 없으면 무작위
 let allQuotes = loadQuotes(dir + "/quotes.md")

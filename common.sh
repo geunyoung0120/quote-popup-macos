@@ -1,5 +1,6 @@
 # install.sh, preview.sh 및 uninstall.sh에서 공유하는 경로와 빌드 함수.
 DEST="$HOME/Library/Application Support/Quote Popup"
+DEFAULT_INTERVAL=25
 LABEL="io.github.geunyoung0120.quote-popup-macos"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"

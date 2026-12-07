@@ -20,7 +20,7 @@ case "${1:-help}" in
         fi
         if [[ "$1" == timing ]]; then
             if (( $# == 1 )); then
-                interval="$(plutil -extract ProgramArguments.3 raw "$PLIST" 2>/dev/null)" || interval=40
+                interval="$(plutil -extract ProgramArguments.3 raw "$PLIST" 2>/dev/null)" || interval="$DEFAULT_INTERVAL"
                 duration="$(plutil -extract ProgramArguments.4 raw "$PLIST" 2>/dev/null)" || duration=7
                 exec "$DEST/QuotePopup" --timing "$DEST" show "$interval" "$duration"
             fi

@@ -12,10 +12,10 @@ if [[ -e "$CLI_LINK" || -L "$CLI_LINK" ]]; then
         exit 1
     fi
 fi
-interval="${1:-40}"
+interval="${1:-$DEFAULT_INTERVAL}"
 duration="${2:-7}"
 if (( $# == 0 )) && [[ -f "$PLIST" ]]; then
-    interval="$(plutil -extract ProgramArguments.3 raw "$PLIST" 2>/dev/null)" || interval=40
+    interval="$(plutil -extract ProgramArguments.3 raw "$PLIST" 2>/dev/null)" || interval="$DEFAULT_INTERVAL"
     duration="$(plutil -extract ProgramArguments.4 raw "$PLIST" 2>/dev/null)" || duration=7
 fi
 tmp="$(mktemp -d)"
