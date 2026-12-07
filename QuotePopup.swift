@@ -187,26 +187,57 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--daemon" {
     var onTime: Double = 0          // 화면이 켜져 있던 누적 시간(초)
     var lastTick = ProcessInfo.processInfo.systemUptime
     var popup: Process?
-    log("시작: \((PopupTiming.read(in: home) ?? fallback).description)")
+    var manualCycle = false
+
+    func showQuote(duration: Double) -> Bool {
+        guard !loadQuotes(home + "/quotes.md").isEmpty else {
+            log("표시 실패: 명언 목록이 비어 있습니다")
+            return false
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: exe)
+        process.arguments = [home, String(duration)]
+        do {
+            try process.run()
+            if let previous = popup, previous.isRunning { previous.terminate() }
+            popup = process
+            return true
+        } catch {
+            log("표시 실패: \(error)")
+            return false
+        }
+    }
+
+    signal(SIGUSR1, SIG_IGN)
+    let showNow = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+    showNow.setEventHandler {
+        let timing = PopupTiming.read(in: home) ?? fallback
+        guard screenActive(), showQuote(duration: timing.duration) else { return }
+        onTime = 0
+        lastTick = ProcessInfo.processInfo.systemUptime
+        manualCycle = true
+        log("명언 즉시 표시 (\(timing.duration)초), 25분 타이머 재시작")
+    }
+    showNow.resume()
 
     let timer = Timer(timeInterval: 1, repeats: true) { _ in
         let now = ProcessInfo.processInfo.systemUptime
         let dt = min(max(now - lastTick, 0), 2)   // 잠자기에서 깨어난 직후의 큰 간격은 세지 않음
         lastTick = now
         guard screenActive() else { return }
-        if popup?.isRunning == true { return }    // 떠 있는 동안은 세지 않음
+        if !manualCycle && popup?.isRunning == true { return }
         onTime += dt
         let timing = PopupTiming.read(in: home) ?? fallback
-        if onTime >= timing.interval * 60 {
+        let interval = manualCycle ? 25 : timing.interval
+        if onTime >= interval * 60, showQuote(duration: timing.duration) {
             onTime = 0
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: exe)
-            p.arguments = [home, String(timing.duration)]
-            do { try p.run(); popup = p; log("명언 표시 (\(timing.duration)초)") } catch { log("표시 실패: \(error)") }
+            manualCycle = false
+            log("명언 표시 (\(timing.duration)초)")
         }
     }
     RunLoop.main.add(timer, forMode: .common)
-    RunLoop.main.run()
+    log("시작: \((PopupTiming.read(in: home) ?? fallback).description)")
+    withExtendedLifetime(showNow) { RunLoop.main.run() }
     exit(0)
 }
 

@@ -3,6 +3,16 @@ set -eu
 SRC="${0:A:h}"
 source "$SRC/common.sh"
 case "${1:-help}" in
+    now)
+        if (( $# != 1 )); then
+            print -u2 "사용법: qp now"
+            exit 2
+        fi
+        if ! /bin/launchctl kill SIGUSR1 "$DOMAIN/$LABEL"; then
+            print -u2 '먼저 ./install.sh를 실행해 명언알림을 설치하거나 업데이트하세요.'
+            exit 1
+        fi
+        ;;
     list|add|timing)
         if [[ ! -x "$DEST/QuotePopup" ]]; then
             print -u2 '먼저 ./install.sh를 실행해 명언알림을 설치하세요.'
@@ -24,11 +34,12 @@ case "${1:-help}" in
         ;;
     help|--help|-h)
         print "qp timing [간격(분) 표시 시간(초)]"
+        print "qp now"
         print "qp list"
         print "qp add '문구' ['출처']"
         ;;
     *)
-        print -u2 "사용법: qp list | qp add '문구' ['출처']"
+        print -u2 "사용법: qp now | qp list | qp add '문구' ['출처']"
         exit 2
         ;;
 esac
