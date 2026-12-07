@@ -1,0 +1,130 @@
+name: Cross-platform
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build Swift binary for parity tests
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -O QuotePopup.swift -o "$RUNNER_TEMP/QuotePopup"
+          echo "QUOTE_POPUP_SWIFT=$RUNNER_TEMP/QuotePopup" >> "$GITHUB_ENV"
+      - run: python -m unittest discover -s tests -v
+
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/package.py --mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/
+
+  linux-e2e:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb x11-apps imagemagick fonts-noto-cjk
+      - name: Install, use and uninstall the packaged app
+        shell: bash
+        run: |
+          tar -xzf QuotePopup-Linux.tar.gz
+          test -x QuotePopup-Linux/install.sh
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -euxo pipefail -c '
+            cd QuotePopup-Linux
+            ./install.sh 30 4
+            qp=~/.local/bin/qp
+            test -L "$qp"
+            test -f ~/.config/autostart/io.github.geunyoung0120.quote-popup.desktop
+            "$qp" timing | grep "30.0분마다 4.0초"
+            "$qp" add "CI에서 추가한 명언" "테스트"
+            "$qp" list | grep "4. CI에서 추가한 명언 — 테스트"
+            "$qp" now
+            sleep 2
+            import -window root ../linux-popup.png
+            sleep 5
+            cat ~/.local/share/quote-popup/daemon.log
+            grep "즉시 표시" ~/.local/share/quote-popup/daemon.log
+            ./uninstall.sh
+            test ! -e "$qp"
+            test ! -e ~/.config/autostart/io.github.geunyoung0120.quote-popup.desktop
+            test -f ~/.local/share/quote-popup/quotes.md
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-popup
+          path: linux-popup.png
+
+  windows-e2e:
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - name: Install, use and uninstall the packaged app
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8  # 출력을 변수로 받아 비교하기 위해 파이프 인코딩을 UTF-8 로 맞춘다
+          QP_NO_PAUSE: "1"         # 더블클릭 실행용 pause 를 건너뛴다
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          Expand-Archive QuotePopup-Windows.zip -DestinationPath .
+          cmd /c "QuotePopup-Windows\install.cmd 30 4"
+          if ($LASTEXITCODE) { throw "install failed" }
+          $home_ = Join-Path $env:LOCALAPPDATA 'Quote Popup'
+          $qp = Join-Path $home_ 'bin\qp.cmd'
+          $run = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'Quote Popup'
+          Write-Host "Run: $run"
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPath -notlike "*Quote Popup\bin*") { throw "PATH not updated: $userPath" }
+          $out = & $qp timing; Write-Host $out
+          if ($out -notlike '*30.0분마다 4.0초*') { throw "timing" }
+          & $qp add "CI에서 추가한 명언" "테스트"; if ($LASTEXITCODE) { throw "add" }
+          $list = & $qp list; Write-Host ($list -join "`n")
+          if (($list -join "`n") -notlike '*4. CI에서 추가한 명언 — 테스트*') { throw "list" }
+          & $qp now; if ($LASTEXITCODE) { throw "now" }
+          Start-Sleep -Seconds 2
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\windows-popup.png")
+          Start-Sleep -Seconds 5
+          Get-Content (Join-Path $home_ 'daemon.log') -Encoding utf8
+          cmd /c "QuotePopup-Windows\uninstall.cmd"
+          if ($LASTEXITCODE) { throw "uninstall failed" }
+          if (Test-Path $qp) { throw "qp.cmd left behind" }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Quote Popup' -ErrorAction SilentlyContinue) { throw "Run key left behind" }
+          if (-not (Test-Path (Join-Path $home_ 'quotes.md'))) { throw "quotes.md should be kept" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-popup
+          path: windows-popup.png

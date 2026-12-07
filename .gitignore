@@ -1,3 +1,5 @@
 .DS_Store
 .build/
 QuotePopup
+dist/
+__pycache__/
