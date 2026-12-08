@@ -7,6 +7,10 @@ struct Quote { let text: String; let author: String }
 
 func loadQuotes(_ path: String) -> [Quote] {
     guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+    return loadQuotes(from: raw)
+}
+
+func loadQuotes(from raw: String) -> [Quote] {
     var quotes: [Quote] = []
     var inList = false
     for line in raw.components(separatedBy: .newlines) {
@@ -38,15 +42,55 @@ func pickQuote(_ quotes: [Quote], stateFile: String) -> Quote? {
 // MARK: - 터미널 명령
 
 enum QuoteCommandError: LocalizedError {
-    case invalidEntry, missingSection, lockFailed
+    case invalidEntry, missingSection, lockFailed, noQuotes, numberOutOfRange(Int), unsupportedLine
 
     var errorDescription: String? {
         switch self {
         case .invalidEntry: return "명언과 출처는 비어 있지 않은 한 줄로 입력하세요. 문구 안에 ‘ — ’는 사용할 수 없습니다."
         case .missingSection: return "명언 목록 제목을 찾지 못했습니다."
         case .lockFailed: return "명언 목록을 잠그지 못했습니다."
+        case .noQuotes: return "등록된 명언이 없습니다."
+        case .numberOutOfRange(let count): return "명언 번호는 1부터 \(count) 사이로 입력하세요. 번호는 qp list에서 확인할 수 있습니다."
+        case .unsupportedLine: return "이 명언은 다른 줄과 붙어 있어 삭제할 수 없습니다. quotes.md를 직접 편집하세요."
         }
     }
+}
+
+func lockQuotes(_ path: String) throws -> Int32 {
+    let fd = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+    guard fd >= 0 else { throw QuoteCommandError.lockFailed }
+    guard flock(fd, LOCK_EX) == 0 else { close(fd); throw QuoteCommandError.lockFailed }
+    return fd
+}
+
+// qp list 의 번호(1부터)에 해당하는 명언 줄을 지우고, 지운 명언을 돌려준다.
+func removeQuote(number: Int, from path: String) throws -> Quote {
+    let fd = try lockQuotes(path)
+    defer { close(fd) }
+
+    let file = URL(fileURLWithPath: path)
+    let contents = try String(contentsOf: file, encoding: .utf8)
+    var lines = contents.components(separatedBy: "\n")
+    // loadQuotes 와 같은 규칙으로 읽되, 각 명언이 몇 번째 "\n" 줄에 있는지 함께 기록한다.
+    var found: [(line: Int, quote: Quote, shared: Bool)] = []
+    var inList = false
+    for (index, line) in lines.enumerated() {
+        let segments = line.components(separatedBy: .newlines)
+        let shared = segments.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count > 1
+        for segment in segments {
+            let t = segment.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("## ") { inList = t.contains("명언 목록"); continue }
+            guard inList, t.hasPrefix("- ") else { continue }
+            found.append((index, loadQuotes(from: "## 명언 목록\n" + t)[0], shared))
+        }
+    }
+    guard !found.isEmpty else { throw QuoteCommandError.noQuotes }
+    guard (1...found.count).contains(number) else { throw QuoteCommandError.numberOutOfRange(found.count) }
+    let target = found[number - 1]
+    guard !target.shared else { throw QuoteCommandError.unsupportedLine }
+    lines.remove(at: target.line)
+    try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    return target.quote
 }
 
 func addQuote(_ text: String, author: String?, to path: String) throws {
@@ -55,10 +99,8 @@ func addQuote(_ text: String, author: String?, to path: String) throws {
         throw QuoteCommandError.invalidEntry
     }
 
-    let fd = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
-    guard fd >= 0 else { throw QuoteCommandError.lockFailed }
+    let fd = try lockQuotes(path)
     defer { close(fd) }
-    guard flock(fd, LOCK_EX) == 0 else { throw QuoteCommandError.lockFailed }
 
     let file = URL(fileURLWithPath: path)
     let contents = try String(contentsOf: file, encoding: .utf8)
@@ -94,8 +136,13 @@ if arguments.first == "--quotes", arguments.count >= 3 {
             let author = arguments.count == 5 ? arguments[4].trimmingCharacters(in: .whitespaces) : nil
             try addQuote(text, author: author, to: path)
             print("명언을 추가했습니다.")
+        case "remove" where arguments.count == 4
+            && !arguments[3].isEmpty && arguments[3].allSatisfy({ $0.isASCII && $0.isNumber }):
+            let quote = try removeQuote(number: Int(arguments[3]) ?? Int.max, from: path)
+            let credit = quote.author.isEmpty ? "" : " — " + quote.author
+            print("명언을 삭제했습니다: \(quote.text)\(credit)")
         default:
-            print("사용법: qp list | qp add '문구' ['출처']")
+            FileHandle.standardError.write(Data("사용법: qp list | qp add '문구' ['출처'] | qp remove 번호\n".utf8))
             exit(2)
         }
         exit(0)

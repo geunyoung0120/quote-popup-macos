@@ -168,8 +168,21 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.qp("timing").stdout.decode("utf-8").strip(), "화면 사용 시간 10.0분마다 3.0초 동안 표시")
         self.assertEqual(self.qp("timing", "0", "3").returncode, 2)
         self.assertEqual(self.qp("timing", "1").returncode, 2)
+        removed = self.qp("remove", "2")
+        self.assertEqual(removed.returncode, 0)
+        self.assertEqual(removed.stdout.decode("utf-8").strip(),
+                         "명언을 삭제했습니다: 막혔다면 지금 답할 수 있는 질문부터 적어 보자.")
+        listing = self.qp("list").stdout.decode("utf-8").splitlines()
+        self.assertEqual(len(listing), 3)
+        self.assertEqual(listing[1], "2. 오늘 시도한 것을 한 줄로 남겨 두자.")
+        self.assertEqual(self.qp("remove", "4").returncode, 1)
+        self.assertEqual(self.qp("remove", "0").returncode, 1)
+        self.assertEqual(self.qp("remove", "-1").returncode, 2)
+        self.assertEqual(self.qp("remove", "x").returncode, 2)
+        self.assertEqual(self.qp("remove").returncode, 2)
         (self.home / "quotes.md").write_text("## 명언 목록\n", encoding="utf-8")
         self.assertEqual(self.qp("list").stdout.decode("utf-8").strip(), "등록된 명언이 없습니다.")
+        self.assertEqual(self.qp("remove", "1").returncode, 1)
 
     def test_now_without_daemon(self):
         result = self.qp("now")
@@ -339,6 +352,27 @@ class SwiftParityTests(unittest.TestCase):
                 results = []
                 for text, author in additions:
                     results.append(self.call(impl, tmp, "add", text, *([author] if author is not None else [])))
+                results.append(self.call(impl, tmp, "list"))
+                return results
+            swift, python = self.both(contents, action)
+            self.assertEqual(swift, python, name)
+
+    REMOVALS = [
+        ("기본", SAMPLE, ["2", "1", "1"]),
+        ("다음 제목 앞", "## 명언 목록\n- a\n\n\n## 메모\n- x\n", ["1", "1"]),
+        ("끝 줄바꿈 없음", "# t\n## 명언 목록\n- a — b — c\n- d", ["2"]),
+        ("CRLF", "## 명언 목록\r\n- a\r\n- b\r\n\r\n## 기타\r\n", ["1"]),
+        ("목록 두 개", "## 명언 목록\n- a\n## 명언 목록 2\n- b\n", ["2", "1"]),
+        ("범위 밖", SAMPLE, ["0", "4", "99999999999999999999999", "+1", "x"]),
+        ("붙은 줄", "## 명언 목록\n- a\u2028- b\n- c\n", ["1", "3"]),
+    ]
+
+    def test_remove_matches(self):
+        for name, contents, numbers in self.REMOVALS:
+            def action(impl, tmp):
+                if impl == "python":
+                    shutil.copy(str(SCRIPT), os.path.join(tmp, "quote_popup.py"))
+                results = [self.call(impl, tmp, "remove", number) for number in numbers]
                 results.append(self.call(impl, tmp, "list"))
                 return results
             swift, python = self.both(contents, action)

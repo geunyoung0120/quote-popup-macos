@@ -208,6 +208,35 @@ def add_quote(text: str, author: Optional[str], path: Path) -> None:
         atomic_write(path, "\n".join(lines).encode("utf-8"))
 
 
+def remove_quote(number: int, path: Path) -> Quote:
+    """qp list 의 번호(1부터)에 해당하는 명언 줄을 지우고, 지운 명언을 돌려준다."""
+    with file_lock(path.with_name(path.name + ".lock")):
+        lines = read_text(path).split("\n")
+        # parse_quotes 와 같은 규칙으로 읽되, 각 명언이 몇 번째 "\n" 줄에 있는지 함께 기록한다.
+        found = []
+        in_list = False
+        for index, line in enumerate(lines):
+            segments = LINE_BREAK.split(line)
+            shared = sum(1 for segment in segments if segment.strip(WHITESPACE)) > 1
+            for segment in segments:
+                t = segment.strip(WHITESPACE)
+                if t.startswith("## "):
+                    in_list = SECTION in t
+                    continue
+                if in_list and t.startswith("- "):
+                    found.append((index, parse_quotes("## " + SECTION + "\n" + t)[0], shared))
+        if not found:
+            raise QuoteError("등록된 명언이 없습니다.")
+        if not 1 <= number <= len(found):
+            raise QuoteError("명언 번호는 1부터 {} 사이로 입력하세요. 번호는 qp list에서 확인할 수 있습니다.".format(len(found)))
+        index, quote, shared = found[number - 1]
+        if shared:
+            raise QuoteError("이 명언은 다른 줄과 붙어 있어 삭제할 수 없습니다. quotes.md를 직접 편집하세요.")
+        del lines[index]
+        atomic_write(path, "\n".join(lines).encode("utf-8"))
+        return quote
+
+
 # MARK: - 팝업 시간 설정 (timing.json)
 
 def format_number(value: float) -> str:
@@ -717,7 +746,8 @@ def preview(args: List[str]) -> int:
 
 def help_lines() -> List[str]:
     q = '"' if IS_WINDOWS else "'"
-    return ["qp timing [간격(분) 표시 시간(초)]", "qp now", "qp list", "qp add {0}문구{0} [{0}출처{0}]".format(q)]
+    return ["qp timing [간격(분) 표시 시간(초)]", "qp now", "qp list", "qp add {0}문구{0} [{0}출처{0}]".format(q),
+            "qp remove 번호"]
 
 
 def require_installed(home: Path) -> bool:
@@ -748,7 +778,7 @@ def qp(args: List[str]) -> int:
             say("명언알림이 응답하지 않습니다. {}를 다시 실행해 보세요.".format(install_command()), error=True)
             return 1
         return 0
-    if command in ("list", "add", "timing"):
+    if command in ("list", "add", "remove", "timing"):
         if not require_installed(home):
             return 1
         if command == "timing":
@@ -783,16 +813,20 @@ def qp(args: List[str]) -> int:
                 add_quote(args[1].strip(WHITESPACE), author, path)
                 say("명언을 추가했습니다.")
                 return 0
+            if command == "remove" and len(args) == 2 and re.fullmatch(r"[0-9]+", args[1]):
+                quote = remove_quote(int(args[1]), path)
+                say("명언을 삭제했습니다: {}{}".format(quote.text, SEPARATOR + quote.author if quote.author else ""))
+                return 0
         except (OSError, UnicodeDecodeError, QuoteError) as error:
             say("명언 목록 오류: {}".format(error), error=True)
             return 1
-        say("사용법: qp list | qp add {0}문구{0} [{0}출처{0}]".format(q), error=True)
+        say("사용법: qp list | qp add {0}문구{0} [{0}출처{0}] | qp remove 번호".format(q), error=True)
         return 2
     if command in ("help", "--help", "-h"):
         for line in help_lines():
             say(line)
         return 0
-    say("사용법: qp now | qp list | qp add {0}문구{0} [{0}출처{0}]".format(q), error=True)
+    say("사용법: qp now | qp list | qp add {0}문구{0} [{0}출처{0}] | qp remove 번호".format(q), error=True)
     return 2
 
 

@@ -13,7 +13,7 @@ case "${1:-help}" in
             exit 1
         fi
         ;;
-    list|add|timing)
+    list|add|remove|timing)
         if [[ ! -x "$DEST/QuotePopup" ]]; then
             print -u2 '먼저 ./install.sh를 실행해 명언알림을 설치하세요.'
             exit 1
@@ -37,9 +37,10 @@ case "${1:-help}" in
         print "qp now"
         print "qp list"
         print "qp add '문구' ['출처']"
+        print "qp remove 번호"
         ;;
     *)
-        print -u2 "사용법: qp now | qp list | qp add '문구' ['출처']"
+        print -u2 "사용법: qp now | qp list | qp add '문구' ['출처'] | qp remove 번호"
         exit 2
         ;;
 esac
